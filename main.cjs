@@ -228,6 +228,10 @@ function registerHandlers() {
         update({ login: null, friends: [], friendState: 'idle', status: 'Сессия истекла. Войдите через сайт снова.' });
         return;
       }
+      if (!accounts.accessActive) {
+        update({ status: 'Для запуска нужна активная подписка Cat Visuals.' });
+        return;
+      }
       const result = await dialog.showMessageBox(window, {
         type: 'question', buttons: ['Продолжить', 'Отмена'], defaultId: 0, cancelId: 1,
         message: 'Закройте Minecraft Launcher перед установкой',

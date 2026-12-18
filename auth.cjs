@@ -2,7 +2,9 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { atomicWrite } = require('./install.cjs');
 
-const LOGIN_TIMEOUT = 300_000;
+const API = '/cgi-bin/auth.cgi/api/launcher';
+const CLIENT_ID = 'catvisuals-launcher';
+const DEFAULT_ORIGIN = 'https://catvisuals.ru';
 
 class ServiceError extends Error {
   constructor(status, message) {
@@ -27,11 +29,11 @@ async function readOrigin(file) {
   try {
     bytes = await fs.readFile(file, 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    if (error.code === 'ENOENT') return DEFAULT_ORIGIN;
     throw error;
   }
   const { siteUrl } = JSON.parse(bytes.replace(/^\uFEFF/, ''));
-  return siteUrl ? validateOrigin(siteUrl) : null;
+  return siteUrl ? validateOrigin(siteUrl) : DEFAULT_ORIGIN;
 }
 
 function safeIdentity(login) {
@@ -54,7 +56,8 @@ class Accounts {
     this.openBrowser = openBrowser;
     this.fetchUrl = fetchUrl;
     this.safeStorage = safeStorage;
-    this.file = path.join(userData, 'account.enc');
+    this.file = path.join(userData, 'catvisuals-account.enc');
+    this.accessActive = false;
     this.token = null;
   }
 
@@ -63,15 +66,16 @@ class Accounts {
       && (process.platform !== 'linux' || this.safeStorage.getSelectedStorageBackend() !== 'basic_text');
   }
 
-  async request(route, { method = 'GET', token, signal } = {}) {
+  async request(route, { method = 'GET', token, signal, json } = {}) {
     if (!this.origin) throw new Error('Сайт CatVisuals ещё не подключён.');
     const headers = { Accept: 'application/json' };
+    if (json) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = `Bearer ${token}`;
     const timeout = AbortSignal.timeout(12_000);
     let response;
     try {
       response = await this.fetchUrl(this.origin + route, {
-        method, headers, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        method, headers, body: json ? JSON.stringify(json) : undefined, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
@@ -81,6 +85,7 @@ class Accounts {
       const messages = {
         401: 'Сессия истекла. Войдите через сайт снова.',
         404: 'Страница или запрос входа недоступны.',
+        410: 'Время ожидания закончилось. Начните вход заново.',
         429: 'Слишком много попыток. Попробуйте через минуту.',
       };
       throw new ServiceError(response.status, messages[response.status] || `Сайт ответил HTTP ${response.status}.`);
@@ -103,10 +108,13 @@ class Accounts {
   }
 
   async verify() {
+    this.accessActive = false;
     if (!this.token) return null;
     try {
-      const { login } = await this.request('/api/session', { token: this.token });
-      return safeIdentity(login);
+      const profile = await this.request(API + '/me', { token: this.token });
+      const login = safeIdentity(profile.username);
+      this.accessActive = profile.access_active === true;
+      return login;
     } catch (error) {
       if (error.status !== 401) throw error;
       this.token = null;
@@ -116,24 +124,35 @@ class Accounts {
   }
 
   async signIn(signal, awaitingBrowser) {
-    const response = await this.request('/api/browser', { method: 'POST', signal });
-    const id = secret(response.id);
-    const pairingSecret = secret(response.secret);
-    await this.openBrowser(`${this.origin}/browser/${encodeURIComponent(id)}`);
+    const response = await this.request(API + '/device/start', {
+      method: 'POST', json: { client_id: CLIENT_ID }, signal,
+    });
+    const deviceCode = secret(response.device_code);
+    const verification = new URL(response.verification_url);
+    if (verification.origin !== this.origin || verification.username || verification.password
+        || !/^\/cgi-bin\/auth\.cgi\/launcher\/verify\/[A-Z2-9]+$/.test(verification.pathname)
+        || verification.search || verification.hash) {
+      throw new Error('Сайт вернул некорректную ссылку для входа.');
+    }
+    const interval = Math.max(3, Number(response.interval) || 3) * 1000;
+    const deadline = Date.now() + Math.min(600, Number(response.expires_in) || 600) * 1000;
+    signal.throwIfAborted();
+    await this.openBrowser(verification.href);
     awaitingBrowser();
 
-    const deadline = Date.now() + LOGIN_TIMEOUT;
     const { setTimeout: delay } = require('node:timers/promises');
-    while (Date.now() < deadline) {
-      await delay(2500, undefined, { signal });
-      const result = await this.request(`/api/browser/${encodeURIComponent(id)}`, {
-        method: 'POST', token: pairingSecret, signal,
+    while (Date.now() + interval <= deadline) {
+      await delay(interval, undefined, { signal });
+      const result = await this.request(API + '/device/poll', {
+        method: 'POST', json: { client_id: CLIENT_ID, device_code: deviceCode }, signal,
       });
-      if (result.pending === true) continue;
+      if (result.status === 'pending') continue;
+      if (result.status !== 'approved') throw new Error('Сайт не подтвердил вход.');
 
-      signal.throwIfAborted();
       const token = secret(result.token);
-      const login = safeIdentity(result.login);
+      const profile = await this.request(API + '/me', { token, signal });
+      const login = safeIdentity(profile.username);
+      signal.throwIfAborted();
       if (this.canStore()) {
         const bytes = this.safeStorage.encryptString(JSON.stringify({ origin: this.origin, token }));
         await atomicWrite(this.file, bytes);
@@ -147,7 +166,7 @@ class Accounts {
   async signOut() {
     if (this.token) {
       try {
-        await this.request('/api/logout', { method: 'POST', token: this.token });
+        await this.request(API + '/logout', { method: 'POST', token: this.token });
       } catch (error) {
         if (error.status !== 401) throw error;
       }
