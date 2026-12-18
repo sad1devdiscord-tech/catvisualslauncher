@@ -260,6 +260,7 @@ function registerHandlers() {
 function createWindow() {
   window = new BrowserWindow({
     title: 'CatVisuals Launcher',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
     width: 1160, height: 720, minWidth: 850, minHeight: 575,
     frame: false, backgroundColor: '#0a101d', show: false,
     webPreferences: {
@@ -293,6 +294,7 @@ if (!app.requestSingleInstanceLock()) {
     window.focus();
   });
   app.whenReady().then(async () => {
+    if (process.platform === 'win32') app.setAppUserModelId('ru.catvisuals.launcher');
     const userData = app.getPath('userData');
     settingsFile = path.join(userData, 'settings.json');
     minecraftRoot = await defaultGameDirectory();
