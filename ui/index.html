@@ -69,19 +69,48 @@
         <div class="setting-row">
           <div><h2 data-i18n="disk">Место на диске</h2><p id="disk-estimate"></p><p id="disk-actual"></p></div>
         </div>
-        <div class="setting-row">
-          <label for="behavior" data-i18n="behavior">После запуска игры</label>
-          <select id="behavior">
-            <option value="hide" data-i18n="hide">Скрывать во время игры</option>
-            <option value="close" data-i18n="exit">Закрывать лаунчер</option>
-            <option value="keep" data-i18n="keep">Оставлять открытым</option>
-            <option value="minimize" data-i18n="minimizeGame">Сворачивать</option>
-          </select>
-        </div>
+        <fieldset class="behavior" id="behavior" aria-describedby="behavior-hint">
+          <legend data-i18n="behavior">Поведение лаунчера после запуска</legend>
+          <p id="behavior-hint" data-i18n="behaviorHint">Выберите, что произойдёт с окном после запуска игры.</p>
+          <div class="behavior-options">
+            <label class="behavior-choice">
+              <input type="radio" name="behavior" value="keep" checked aria-describedby="keep-hint">
+              <span class="behavior-preview behavior-preview--keep" aria-hidden="true">
+                <span class="behavior-screen"><span class="behavior-window"><span class="behavior-logo"></span></span></span>
+              </span>
+              <span class="behavior-name" data-i18n="keep">Оставить открытым</span>
+              <span id="keep-hint" class="behavior-description" data-i18n="keepHint">Окно останется на экране.</span>
+            </label>
+            <label class="behavior-choice">
+              <input type="radio" name="behavior" value="minimize" aria-describedby="minimize-hint">
+              <span class="behavior-preview behavior-preview--minimize" aria-hidden="true">
+                <span class="behavior-screen"><span class="behavior-dock"><span class="behavior-logo"></span></span></span>
+              </span>
+              <span class="behavior-name" data-i18n="minimizeGame">Свернуть</span>
+              <span id="minimize-hint" class="behavior-description" data-i18n="minimizeHint">Окно свернётся на панель задач.</span>
+            </label>
+            <label class="behavior-choice">
+              <input type="radio" name="behavior" value="hide" aria-describedby="hide-hint">
+              <span class="behavior-preview behavior-preview--hide" aria-hidden="true">
+                <span class="behavior-screen"><span class="behavior-window"><span class="behavior-logo"></span></span><span class="behavior-return">↻</span></span>
+              </span>
+              <span class="behavior-name" data-i18n="hide">Скрыть при игре</span>
+              <span id="hide-hint" class="behavior-description" data-i18n="hideHint">Окно появится снова после выхода из игры.</span>
+            </label>
+            <label class="behavior-choice">
+              <input type="radio" name="behavior" value="close" aria-describedby="close-hint">
+              <span class="behavior-preview behavior-preview--close" aria-hidden="true">
+                <span class="behavior-screen"><span class="behavior-dock"></span></span>
+              </span>
+              <span class="behavior-name" data-i18n="exit">Закрыть</span>
+              <span id="close-hint" class="behavior-description" data-i18n="closeHint">Лаунчер завершит работу.</span>
+            </label>
+          </div>
+        </fieldset>
         <div class="setting-row">
           <label for="language" data-i18n="language">Язык лаунчера</label>
           <select id="language">
-            <option value="ru">Русский</option><option value="uk">Українська</option>
+            <option value="ru" selected>Русский</option><option value="uk">Українська</option>
             <option value="en">English</option><option value="de">Deutsch</option>
             <option value="es">Español</option><option value="fr">Français</option>
             <option value="pl">Polski</option><option value="pt-BR">Português</option>

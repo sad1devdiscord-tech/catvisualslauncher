@@ -2,6 +2,7 @@
 
 const $ = id => document.getElementById(id);
 const app = window.launcher;
+const behaviors = document.querySelectorAll('input[name=behavior]');
 let state;
 let section = 'home';
 let language;
@@ -86,7 +87,7 @@ function render(next) {
   $('memory').max = state.memoryMax;
   $('memory').value = preferences.memory;
   showMemory(preferences.memory);
-  $('behavior').value = preferences.behavior;
+  for (const option of behaviors) option.checked = option.value === preferences.behavior;
   $('language').value = language;
   $('disk-estimate').textContent = `${t('estimate')} · ${units(4, 1, 'gigabyte')}`;
   $('disk-actual').textContent = [
@@ -114,7 +115,11 @@ for (const id of ['home', 'friends', 'settings']) $(id + '-tab').onclick = () =>
 $('profile-settings').onclick = () => view('settings');
 $('memory').oninput = event => showMemory(Number(event.target.value));
 $('memory').onchange = event => app.saveSetting('memory', Number(event.target.value));
-$('behavior').onchange = event => app.saveSetting('behavior', event.target.value);
+$('behavior').onchange = event => {
+  if (event.target.name === 'behavior' && event.target.checked) {
+    void app.saveSetting('behavior', event.target.value);
+  }
+};
 $('language').onchange = event => app.saveSetting('language', event.target.value);
 
 for (const [element, method] of Object.entries({
