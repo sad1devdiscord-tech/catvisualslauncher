@@ -1,0 +1,30 @@
+name: CatVisuals Windows launcher
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run package:windows
+      - name: Add website configuration
+        shell: pwsh
+        run: Copy-Item launcher-config.example.json dist/CatVisuals-win32-x64/launcher-config.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CatVisuals-windows-x64
+          path: dist/CatVisuals-win32-x64/
+          if-no-files-found: error
+          compression-level: 6

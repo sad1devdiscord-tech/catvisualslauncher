@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+  <title>CatVisuals Launcher</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="locale.js" defer></script>
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header class="titlebar">
+    <strong class="brand">CatVisuals<span> Launcher</span></strong>
+    <div class="title-end">
+      <span class="title-account" id="title-account">Гость</span>
+      <div class="window-controls">
+        <button id="minimize" aria-label="Свернуть"><span class="minimize"></span></button>
+        <button id="maximize" aria-label="Развернуть или восстановить"><span class="maximize"></span></button>
+        <button id="close" aria-label="Закрыть"><span class="close"></span></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav class="rail" aria-label="Разделы">
+      <button id="home-tab" class="rail-button selected" aria-current="page" aria-label="Главная" title="Главная"><span class="home-icon"></span></button>
+      <button id="friends-tab" class="rail-button" aria-label="Друзья" title="Друзья"><span class="friends-icon"></span></button>
+      <button id="settings-tab" class="rail-button" aria-label="Установка" title="Установка"><span class="settings-icon"></span></button>
+    </nav>
+
+    <main class="main">
+      <section class="hero" id="home">
+        <div class="hero-copy">
+          <div class="edition"><span></span> MINECRAFT JAVA EDITION</div>
+          <h1>CatVisuals</h1>
+          <div class="version-line"><span id="hero-game">1.21.4</span><span class="separator"></span><span>Fabric</span></div>
+          <button type="button" class="primary play" id="play"><span class="play-icon"></span><span id="play-text">Запустить 1.21.4</span></button>
+        </div>
+        <div class="build-card">
+          <div class="build-art" aria-hidden="true"><span></span></div>
+          <div><strong>CatVisuals 1.0.0</strong><small data-i18n="profile">Профиль клиента</small></div>
+          <button id="profile-settings" class="quiet arrow" aria-label="Настройки установки" title="Настройки установки">›</button>
+        </div>
+      </section>
+
+      <section class="settings panel" id="friends" hidden>
+        <div class="section-top">
+          <h1 data-i18n="friends">Друзья</h1>
+          <div class="section-actions">
+            <button id="refresh-friends" class="quiet" data-i18n="refresh">Обновить</button>
+            <button id="friends-site" class="secondary" data-i18n="friendsSite">Открыть на сайте</button>
+          </div>
+        </div>
+        <p id="friends-message"></p>
+        <ul id="friends-list" class="friends-list"></ul>
+      </section>
+
+      <section class="settings panel" id="settings" hidden>
+        <h1 data-i18n="settings">Настройки</h1>
+        <div class="setting-row">
+          <div><h2 data-i18n="directory">Папка CatVisuals</h2><p id="directory"></p></div>
+          <button id="choose-directory" class="secondary" data-i18n="choose">Выбрать</button>
+        </div>
+        <div class="setting-row">
+          <div><h2 data-i18n="memory">Оперативная память</h2><p id="memory-value"></p></div>
+          <input id="memory" type="range" min="2048" step="512" aria-labelledby="memory-value">
+        </div>
+        <div class="setting-row">
+          <div><h2 data-i18n="disk">Место на диске</h2><p id="disk-estimate"></p><p id="disk-actual"></p></div>
+        </div>
+        <div class="setting-row">
+          <label for="behavior" data-i18n="behavior">После запуска игры</label>
+          <select id="behavior">
+            <option value="hide" data-i18n="hide">Скрывать во время игры</option>
+            <option value="close" data-i18n="exit">Закрывать лаунчер</option>
+            <option value="keep" data-i18n="keep">Оставлять открытым</option>
+            <option value="minimize" data-i18n="minimizeGame">Сворачивать</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <label for="language" data-i18n="language">Язык лаунчера</label>
+          <select id="language">
+            <option value="ru">Русский</option><option value="uk">Українська</option>
+            <option value="en">English</option><option value="de">Deutsch</option>
+            <option value="es">Español</option><option value="fr">Français</option>
+            <option value="pl">Polski</option><option value="pt-BR">Português</option>
+            <option value="tr">Türkçe</option><option value="zh-CN">中文</option>
+          </select>
+        </div>
+      </section>
+      <p class="status" id="status" role="status" hidden></p>
+    </main>
+
+    <aside class="account panel" id="account">
+      <div class="panel-top">
+        <h2 data-i18n="account">Аккаунт</h2>
+        <div class="connection"><span id="online-dot"></span><span id="connection-text">Сайт не подключён</span></div>
+      </div>
+
+      <div class="account-main">
+        <div class="account-avatar" aria-hidden="true"><span class="profile-icon"></span></div>
+        <h3 id="account-title">Вход в CatVisuals</h3>
+        <p id="account-description">Подключите сайт, чтобы войти и запустить клиент.</p>
+        <button id="sign-in" class="secondary"><span data-i18n="webLogin">Войти через сайт</span> <span aria-hidden="true">↗</span></button>
+        <button id="cancel" class="quiet" data-i18n="cancel" hidden>Отменить вход</button>
+        <button id="sign-out" class="secondary" data-i18n="logout" hidden>Выйти</button>
+      </div>
+    </aside>
+  </div>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "catvisuals-launcher",
+  "version": "0.3.0",
+  "description": "CatVisuals Launcher for Minecraft Java Edition",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "package:windows": "electron-packager . CatVisuals --platform=win32 --arch=x64 --out=dist --overwrite --asar --ignore=\"^/(dist|README\\.md)\""
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  }
+}
