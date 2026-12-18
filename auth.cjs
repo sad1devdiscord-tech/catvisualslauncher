@@ -70,7 +70,10 @@ class Accounts {
     if (!this.origin) throw new Error('Сайт CatVisuals ещё не подключён.');
     const headers = { Accept: 'application/json' };
     if (json) headers['Content-Type'] = 'application/json';
-    if (token) headers.Authorization = `Bearer ${token}`;
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+      headers['X-CatVisuals-Authorization'] = headers.Authorization;
+    }
     const timeout = AbortSignal.timeout(12_000);
     let response;
     try {
