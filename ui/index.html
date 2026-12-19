@@ -4,16 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
-  <title>CatVisuals Launcher</title>
+  <title>Cat Visuals Launcher</title>
   <link rel="stylesheet" href="style.css">
   <script src="locale.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
   <header class="titlebar">
-    <strong class="brand">CatVisuals<span> Launcher</span></strong>
+    <strong class="brand">Cat Visuals<span> Launcher</span></strong>
     <div class="title-end">
-      <span class="title-account" id="title-account">Гость</span>
+      <div class="title-account" id="title-account" hidden>
+        <span class="title-avatar" id="title-initial" aria-hidden="true"></span>
+        <span id="title-login"></span>
+      </div>
       <div class="window-controls">
         <button id="minimize" aria-label="Свернуть"><span class="minimize"></span></button>
         <button id="maximize" aria-label="Развернуть или восстановить"><span class="maximize"></span></button>
@@ -22,11 +25,12 @@
     </div>
   </header>
 
-  <div class="shell">
+  <div class="shell" id="shell" inert>
     <nav class="rail" aria-label="Разделы">
       <button id="home-tab" class="rail-button selected" aria-current="page" aria-label="Главная" title="Главная"><span class="home-icon"></span></button>
       <button id="friends-tab" class="rail-button" aria-label="Друзья" title="Друзья"><span class="friends-icon"></span></button>
       <button id="settings-tab" class="rail-button" aria-label="Установка" title="Установка"><span class="settings-icon"></span></button>
+      <button id="sign-out" class="rail-button rail-logout" aria-label="Выйти из аккаунта" title="Выйти из аккаунта"><span class="logout-icon" aria-hidden="true"></span></button>
     </nav>
 
     <main class="main">
@@ -36,34 +40,18 @@
         <div class="hero-orbit hero-orbit--outer" aria-hidden="true"></div>
         <div class="hero-orbit hero-orbit--inner" aria-hidden="true"></div>
         <div class="hero-copy">
-          <div class="edition"><span></span> MINECRAFT JAVA EDITION</div>
-          <h1>CatVisuals</h1>
+          <h1>Cat Visuals</h1>
           <div class="version-line"><span id="hero-game">1.21.4</span><span class="separator"></span><span>Fabric</span></div>
           <button type="button" class="primary play" id="play"><span class="play-icon"></span><span id="play-text">Запустить 1.21.4</span></button>
         </div>
-        <div class="build-card">
-          <div class="build-art" aria-hidden="true"><span></span></div>
-          <div><strong>CatVisuals 1.0.0</strong><small data-i18n="profile">Профиль клиента</small></div>
-          <button id="profile-settings" class="quiet arrow" aria-label="Настройки установки" title="Настройки установки">›</button>
-        </div>
       </section>
 
-      <section class="settings panel" id="friends" hidden>
-        <div class="section-top">
-          <h1 data-i18n="friends">Друзья</h1>
-          <div class="section-actions">
-            <button id="refresh-friends" class="quiet" data-i18n="refresh">Обновить</button>
-            <button id="friends-site" class="secondary" data-i18n="friendsSite">Открыть на сайте</button>
-          </div>
-        </div>
-        <p id="friends-message"></p>
-        <ul id="friends-list" class="friends-list"></ul>
-      </section>
+      <section class="settings panel" id="friends" hidden></section>
 
       <section class="settings panel" id="settings" hidden>
         <h1 data-i18n="settings">Настройки</h1>
         <div class="setting-row">
-          <div><h2 data-i18n="directory">Папка CatVisuals</h2><p id="directory"></p></div>
+          <div><h2 data-i18n="directory">Папка Cat Visuals</h2><p id="directory"></p></div>
           <button id="choose-directory" class="secondary" data-i18n="choose">Выбрать</button>
         </div>
         <div class="setting-row">
@@ -125,21 +113,29 @@
       <p class="status" id="status" role="status" hidden></p>
     </main>
 
-    <aside class="account panel" id="account">
-      <div class="panel-top">
-        <h2 data-i18n="account">Аккаунт</h2>
-        <div class="connection"><span id="online-dot"></span><span id="connection-text">Сайт не подключён</span></div>
-      </div>
-
-      <div class="account-main">
-        <div class="account-avatar" aria-hidden="true"><span class="profile-icon"></span></div>
-        <h3 id="account-title">Вход в CatVisuals</h3>
-        <p id="account-description">Подключите сайт, чтобы войти и запустить клиент.</p>
-        <button id="sign-in" class="secondary"><span data-i18n="webLogin">Войти через сайт</span> <span aria-hidden="true">↗</span></button>
-        <button id="cancel" class="quiet" data-i18n="cancel" hidden>Отменить вход</button>
-        <button id="sign-out" class="secondary" data-i18n="logout" hidden>Выйти</button>
+    <aside class="panel friends-sidebar" id="friends-sidebar" aria-labelledby="friends-heading">
+      <div id="friends-content">
+        <div class="section-top">
+          <h2 id="friends-heading" data-i18n="friends">Друзья</h2>
+          <div class="section-actions">
+            <button id="refresh-friends" class="quiet friend-refresh" aria-label="Обновить" title="Обновить">↻</button>
+            <button id="friends-site" class="secondary" data-i18n="friendsSite">Открыть на сайте</button>
+          </div>
+        </div>
+        <p id="friends-message" role="status"></p>
+        <ul id="friends-list" class="friends-list"></ul>
       </div>
     </aside>
   </div>
+
+  <section class="sign-in-overlay" id="sign-in-overlay" aria-labelledby="account-title">
+    <div class="panel sign-in-card">
+      <img class="sign-in-logo" src="../assets/icon.png" alt="">
+      <h2 id="account-title" data-i18n="loginTitle">Вход в Cat Visuals</h2>
+      <button id="sign-in" class="primary" disabled><span data-i18n="webLogin">Войти через сайт</span> <span aria-hidden="true">↗</span></button>
+      <button id="cancel" class="quiet" data-i18n="cancel" hidden>Отменить вход</button>
+      <p id="auth-status" role="status" hidden></p>
+    </div>
+  </section>
 </body>
 </html>

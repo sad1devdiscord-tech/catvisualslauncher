@@ -136,15 +136,8 @@ function registerHandlers() {
         && typeof friend.login === 'string' && friend.login.trim() && friend.login.length <= 128)
         .map(friend => ({ login: friend.login, online: friend.online === true }));
       if (id === friendRequest) update({ friends, friendState: 'ready' });
-    } catch (error) {
-      if (id !== friendRequest) return;
-      if (error.status === 401) {
-        accounts.token = null;
-        await fs.rm(accounts.file, { force: true });
-        update({ login: null, friends: [], friendState: 'idle' });
-      } else {
-        update({ friendState: 'error' });
-      }
+    } catch {
+      if (id === friendRequest) update({ friendState: 'error' });
     }
   });
 
@@ -196,7 +189,7 @@ function registerHandlers() {
       return;
     }
     if (!state.login) {
-      update({ status: accounts?.origin ? 'Войдите через сайт CatVisuals.' : 'Сайт входа ещё не подключён к этой сборке.' });
+      update({ status: accounts?.origin ? 'Войдите через сайт Cat Visuals.' : 'Сайт входа ещё не подключён к этой сборке.' });
       return;
     }
     installing = true;
@@ -245,7 +238,7 @@ function registerHandlers() {
 
 function createWindow() {
   window = new BrowserWindow({
-    title: 'CatVisuals Launcher',
+    title: 'Cat Visuals Launcher',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     width: 1160, height: 720, minWidth: 850, minHeight: 575,
     frame: false, backgroundColor: '#0a101d', show: false,
@@ -318,7 +311,7 @@ if (!app.requestSingleInstanceLock()) {
       }
     }
   }).catch(error => {
-    dialog.showErrorBox('CatVisuals Launcher', error.message);
+    dialog.showErrorBox('Cat Visuals Launcher', error.message);
     app.quit();
   });
 

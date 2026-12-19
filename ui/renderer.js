@@ -18,7 +18,10 @@ function view(next) {
     if (selected) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
-  if (next === 'friends') void app.refreshFriends();
+  const fullFriends = next === 'friends';
+  $('shell').classList.toggle('show-friends', fullFriends);
+  $(fullFriends ? 'friends' : 'friends-sidebar').append($('friends-content'));
+  if (fullFriends && state.friendState !== 'loading') void app.refreshFriends();
   if (next === 'settings') void app.refreshDisk();
 }
 
@@ -31,7 +34,7 @@ function translate(code) {
   }
   for (const [id, key] of Object.entries({
     'home-tab': 'home', 'friends-tab': 'friends', 'settings-tab': 'settings',
-    'profile-settings': 'settings', minimize: 'minimize', maximize: 'maximize', close: 'close',
+    'sign-out': 'logout', 'refresh-friends': 'refresh', minimize: 'minimize', maximize: 'maximize', close: 'close',
   })) {
     $(id).title = t(key);
     $(id).setAttribute('aria-label', t(key));
@@ -74,7 +77,10 @@ function render(next) {
   translate(preferences.language);
   const waiting = phase === 'connecting' || phase === 'browser';
   const busy = phase !== 'idle';
-  $('title-account').textContent = login || t('guest');
+  $('title-account').hidden = !login;
+  $('title-login').textContent = login || '';
+  $('title-login').title = login || '';
+  $('title-initial').textContent = login ? Array.from(login.trim())[0].toLocaleUpperCase(language) : '';
   $('hero-game').textContent = state.game;
   $('play-text').textContent = phase === 'installing' ? t('installing') : `${t('play')} ${state.game}`;
   $('play').disabled = busy;
@@ -95,24 +101,29 @@ function render(next) {
     disk?.free != null && `${t('free')} · ${units(disk.free, 1024 ** 3, 'gigabyte')}`,
   ].filter(Boolean).join('   /   ');
 
-  $('connection-text').textContent = t(connected ? 'webLogin' : 'offlineSite');
-  $('online-dot').classList.toggle('online', connected);
-  $('account-title').textContent = login || t(waiting ? 'confirm' : 'loginTitle');
-  $('account-description').textContent = t(login ? 'accountLabel' : waiting ? 'browser' : connected ? 'loginRequired' : 'connect');
-  $('sign-in').hidden = Boolean(login) || waiting;
+  $('sign-in-overlay').hidden = Boolean(login);
+  $('shell').inert = !login;
+  $('sign-in').hidden = waiting;
   $('sign-in').disabled = busy || !connected;
   $('cancel').hidden = !waiting;
-  $('sign-out').hidden = !login;
-  $('sign-out').disabled = busy;
+  $('sign-out').disabled = !login || busy;
 
-  $('status').hidden = !state.status;
+  const authStatus = state.status || (waiting ? t('browser') : !connected ? t('connect') : '');
+  $('auth-status').hidden = !authStatus;
+  $('auth-status').textContent = authStatus;
+  $('status').hidden = !login || !state.status;
   $('status').textContent = state.status;
   renderFriends();
-  if (section === 'friends' && login && !previous?.login) void app.refreshFriends();
+
+  if (login && login !== previous?.login) {
+    void app.refreshFriends();
+    $('home-tab').focus();
+  } else if (!login && (previous?.login || waiting !== ['connecting', 'browser'].includes(previous?.phase) || busy !== (previous?.phase !== 'idle'))) {
+    $(waiting ? 'cancel' : 'sign-in').focus();
+  }
 }
 
 for (const id of ['home', 'friends', 'settings']) $(id + '-tab').onclick = () => view(id);
-$('profile-settings').onclick = () => view('settings');
 $('memory').oninput = event => showMemory(Number(event.target.value));
 $('memory').onchange = event => app.saveSetting('memory', Number(event.target.value));
 $('behavior').onchange = event => {
@@ -132,8 +143,9 @@ for (const [element, method] of Object.entries({
     try {
       await app[method]();
     } catch {
-      $('status').hidden = false;
-      $('status').textContent = t('failed');
+      const status = $(state?.login ? 'status' : 'auth-status');
+      status.hidden = false;
+      status.textContent = t('failed');
     }
   };
 }
