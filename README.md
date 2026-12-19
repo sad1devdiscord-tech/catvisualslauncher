@@ -4,14 +4,14 @@
 
 ## Запуск
 
-В распакованной Windows-сборке откройте `CatVisuals.exe`. Для запуска из исходников нужны Node.js 22+ и npm:
+Запустите `CatVisuals-Setup.exe` и завершите установку. Для запуска из исходников нужны Node.js 22+ и npm:
 
 ```sh
 npm ci
 npm start
 ```
 
-Команда `npm run package:windows` собирает переносимую папку `dist/CatVisuals-win32-x64`. Для раздачи архивируйте папку целиком. Исполняемый файл использует соседние ресурсы Electron.
+Команда `npm run package:windows` собирает переносимую папку `dist/CatVisuals-win32-x64`. GitHub Actions упаковывает эту папку в один `CatVisuals-Setup.exe` с помощью Inno Setup 6.
 
 ## Подключение сайта
 

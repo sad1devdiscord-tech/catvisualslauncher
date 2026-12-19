@@ -123,7 +123,7 @@ function registerHandlers() {
   });
   handler('refresh-disk', refreshDisk);
   handler('open-friends-site', () => {
-    if (accounts?.origin && state.login) return shell.openExternal(accounts.origin + '/friends');
+    if (accounts?.origin && state.login) return shell.openExternal(accounts.origin + '/cgi-bin/auth.cgi/friends');
   });
   handler('refresh-friends', async () => {
     if (!state.login || !accounts?.token) return;

@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -19,12 +20,60 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run package:windows
-      - name: Add website configuration
+      - name: Build setup executable
         shell: pwsh
-        run: Copy-Item launcher-config.example.json dist/CatVisuals-win32-x64/launcher-config.json
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $version = node -p "require('./package.json').version"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Release tag must match package.json version $version"
+          }
+          & $compiler "/DLauncherVersion=$version" installer/windows.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify setup installs the launcher
+        shell: pwsh
+        run: |
+          $location = Join-Path $env:RUNNER_TEMP 'catvisuals-setup-test'
+          $install = Start-Process 'dist/installer/CatVisuals-Setup.exe' -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$location`"") -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "Setup failed with exit code $($install.ExitCode)" }
+          foreach ($file in @('CatVisuals.exe', 'resources/app.asar', 'launcher-config.json')) {
+            if (-not (Test-Path (Join-Path $location $file))) { throw "Missing installed file $file" }
+          }
+          $launcher = Start-Process (Join-Path $location 'CatVisuals.exe') -PassThru
+          try {
+            Start-Sleep -Seconds 7
+            if ($launcher.HasExited) { throw "Launcher exited with code $($launcher.ExitCode)" }
+          } finally {
+            if (-not $launcher.HasExited) { Stop-Process -Id $launcher.Id }
+          }
       - uses: actions/upload-artifact@v4
         with:
-          name: CatVisuals-windows-x64
-          path: dist/CatVisuals-win32-x64/
+          name: CatVisuals-Setup
+          path: dist/installer/CatVisuals-Setup.exe
           if-no-files-found: error
-          compression-level: 6
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CatVisuals-Setup
+      - name: Publish the setup executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" CatVisuals-Setup.exe --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" CatVisuals-Setup.exe --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Cat Visuals $GITHUB_REF_NAME" --notes "Установщик Cat Visuals для Windows x64."
+          fi
