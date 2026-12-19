@@ -1,20 +1,21 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, net, safeStorage, shell } = require('electron');
+const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Accounts, readOrigin } = require('./auth.cjs');
-const { GAME, FABRIC, install, startGame, atomicWrite } = require('./install.cjs');
+const { GAME, FABRIC, install, syncClient, atomicWrite } = require('./install.cjs');
 const { MEMORY_MAX, normalize, diskInfo } = require('./preferences.cjs');
-const { readClientId, signIn: microsoftSignIn } = require('./microsoft.cjs');
+const { issueTicket } = require('./launch-ticket.cjs');
 
 let window;
 let accounts;
 let pairing;
 let installing = false;
 let settingsFile;
-let microsoftClientId;
 let game;
-let gameIdentity;
+let revokeTicket;
+let entitlementWork;
 let preferenceWrites = Promise.resolve();
 let friendRequest = 0;
 const state = {
@@ -60,45 +61,69 @@ function savePreferences(changes) {
   return write;
 }
 
-function trackGame(child, behavior) {
-  game = child;
-  let hidden = false;
-  let started = false;
-  child.once('exit', code => {
-    game = null;
-    void refreshDisk();
-    if (window && hidden) window.show();
-    if (started) update({ status: code === 0 ? '' : 'Minecraft завершился с ошибкой. Проверьте logs/latest.log в папке игры.' });
-  });
-  child.once('error', () => { game = null; });
-  return once(child, 'spawn').then(() => {
-    child.unref();
-    started = true;
-    if (!window || game !== child) return;
-    if (behavior === 'hide') {
-      hidden = true;
-      window.hide();
-    } else if (behavior === 'minimize') {
-      window.minimize();
-    } else if (behavior === 'close') {
-      setImmediate(() => window?.close());
+async function openMinecraft() {
+  let program;
+  let args = [];
+  if (process.platform === 'win32') {
+    for (const root of [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter(Boolean)) {
+      const executable = path.join(root, 'Minecraft Launcher', 'MinecraftLauncher.exe');
+      if (await fs.access(executable).then(() => true, () => false)) {
+        program = executable;
+        break;
+      }
     }
-  });
+    if (!program) {
+      program = 'explorer.exe';
+      args = [String.raw`shell:AppsFolder\Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft`];
+    }
+  } else if (process.platform === 'darwin') {
+    program = 'open';
+    args = ['-a', 'Minecraft'];
+  } else {
+    program = 'minecraft-launcher';
+  }
+  const child = spawn(program, args, { detached: true, stdio: 'ignore', windowsHide: true });
+  await once(child, 'spawn');
+  child.unref();
 }
 
-async function verifyDevice(code, url) {
-  const answer = await dialog.showMessageBox(window, {
-    type: 'info',
-    buttons: ['Скопировать и открыть Microsoft', 'Отмена'],
-    defaultId: 0, cancelId: 1,
-    message: `Код входа Microsoft: ${code}`,
-    detail: 'Откройте страницу Microsoft и вставьте код. Используйте аккаунт с Minecraft Java Edition.',
-  });
-  if (answer.response !== 0) return false;
-  clipboard.writeText(code);
-  await shell.openExternal(url);
-  update({ status: 'Подтвердите вход Microsoft в браузере.' });
-  return true;
+function onGameLaunch(pid) {
+  game = pid;
+  update({ status: '' });
+  const { behavior } = state.preferences;
+  if (behavior === 'hide') window?.hide();
+  else if (behavior === 'minimize') window?.minimize();
+  else if (behavior === 'close') window?.close();
+
+  const timer = setInterval(() => {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code === 'EPERM') return;
+      clearInterval(timer);
+      game = null;
+      if (behavior === 'hide') window?.show();
+      void refreshEntitlement();
+    }
+  }, 2500);
+  timer.unref();
+}
+
+async function refreshEntitlement(report = false) {
+  if (entitlementWork) return entitlementWork;
+  if (state.phase !== 'idle' || !state.login || !accounts?.token) return;
+  const token = accounts.token;
+  const directory = state.preferences.directory;
+  entitlementWork = (async () => {
+    const active = await accounts.getClientAccount(token);
+    if (token !== accounts.token || directory !== state.preferences.directory) return;
+    if (!active) await revokeTicket?.();
+    await syncClient(directory, active, net.fetch);
+    if (!active && report) update({ status: 'Для запуска нужна активная подписка Cat Visuals.' });
+  })().catch(error => {
+    if (report && token === accounts.token) update({ status: error.message });
+  }).finally(() => { entitlementWork = null; });
+  return entitlementWork;
 }
 
 function registerHandlers() {
@@ -162,6 +187,7 @@ function registerHandlers() {
     } finally {
       pairing = null;
       update({ phase: 'idle' });
+      void refreshEntitlement(true);
     }
   });
 
@@ -173,9 +199,10 @@ function registerHandlers() {
     if (state.phase !== 'idle' || !state.login) return;
     update({ phase: 'signing-out' });
     try {
+      await entitlementWork;
       await accounts.signOut();
+      await revokeTicket?.();
       friendRequest++;
-      gameIdentity = null;
       update({ login: null, status: '', friends: [], friendState: 'idle' });
     } finally {
       update({ phase: 'idle' });
@@ -195,40 +222,45 @@ function registerHandlers() {
     installing = true;
     update({ phase: 'installing', status: 'Проверка сессии…' });
     try {
+      await entitlementWork;
       const login = await accounts.verify();
       if (!login) {
+        await revokeTicket?.();
+        await syncClient(state.preferences.directory, false, net.fetch);
         friendRequest++;
         update({ login: null, friends: [], friendState: 'idle', status: 'Сессия истекла. Войдите через сайт снова.' });
         return;
       }
       if (!accounts.accessActive) {
+        await revokeTicket?.();
+        await syncClient(state.preferences.directory, false, net.fetch);
         update({ status: 'Для запуска нужна активная подписка Cat Visuals.' });
         return;
       }
-      const files = await install(state.preferences, status => update({ status }), net.fetch)
+      const { directory } = state.preferences;
+      const token = accounts.token;
+      await install(state.preferences, status => update({ status }), net.fetch)
         .catch(error => {
           if (!(error instanceof AggregateError)) throw error;
           throw new Error('Не удалось загрузить часть игровых файлов. Проверьте соединение и повторите запуск.', { cause: error });
         });
-      void refreshDisk();
-      if (!microsoftClientId) {
-        update({ status: 'Сборка установлена. Для запуска настройте Microsoft Application (client) ID.' });
+      const active = token === accounts.token && await accounts.getClientAccount(token);
+      await syncClient(directory, active, net.fetch);
+      if (!active) {
+        update({ status: 'Для запуска нужна активная подписка Cat Visuals.' });
         return;
       }
-      if (!gameIdentity || gameIdentity.expiresAt <= Date.now()) {
-        update({ status: 'Подготовка входа Microsoft…' });
-        const identity = await microsoftSignIn(microsoftClientId, {
-          fetchUrl: net.fetch, verifyDevice, signal: AbortSignal.timeout(18 * 60_000),
-        });
-        if (!identity) {
-          update({ status: 'Вход Microsoft отменён.' });
-          return;
-        }
-        gameIdentity = identity;
-      }
-      update({ status: 'Запуск Minecraft…' });
-      const child = await startGame(files, state.preferences, gameIdentity);
-      await trackGame(child, state.preferences.behavior);
+      void refreshDisk();
+      await revokeTicket?.();
+      revokeTicket = await issueTicket(directory, async () => {
+        if (token !== accounts.token || state.preferences.directory !== directory) return false;
+        const allowed = await accounts.getClientAccount(token);
+        if (!allowed) void syncClient(directory, false, net.fetch).catch(() => {});
+        return allowed;
+      }, onGameLaunch);
+      const message = `В Minecraft Launcher запустите Fabric ${GAME} с папкой игры ${directory}.`;
+      update({ status: message });
+      await openMinecraft().catch(() => {});
     } finally {
       installing = false;
       update({ phase: 'idle' });
@@ -287,7 +319,6 @@ if (!app.requestSingleInstanceLock()) {
       const config = app.isPackaged ? path.join(path.dirname(process.execPath), 'launcher-config.json')
         : path.join(__dirname, 'launcher-config.json');
       const origin = await readOrigin(config);
-      microsoftClientId = await readClientId(config);
       accounts = new Accounts({
         origin, userData, safeStorage, fetchUrl: net.fetch,
         openBrowser: url => shell.openExternal(url),
@@ -308,7 +339,9 @@ if (!app.requestSingleInstanceLock()) {
         update({ status: error.message });
       } finally {
         update({ phase: 'idle' });
+        void refreshEntitlement(true);
       }
+      setInterval(() => { void refreshEntitlement(); }, 60_000).unref();
     }
   }).catch(error => {
     dialog.showErrorBox('Cat Visuals Launcher', error.message);

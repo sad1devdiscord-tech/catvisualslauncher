@@ -5,7 +5,9 @@ const BEHAVIORS = ['hide', 'close', 'keep', 'minimize'];
 const LANGUAGES = ['ru', 'uk', 'en', 'de', 'es', 'fr', 'pl', 'pt-BR', 'tr', 'zh-CN'];
 const MIB = 1024 ** 2;
 const MEMORY_MAX = Math.max(2048, Math.min(16384, Math.floor((os.totalmem() / MIB - 1024) / 512) * 512));
-const DIRECTORY = process.platform === 'win32' ? 'C:\\CatVisuals' : path.join(os.homedir(), 'CatVisuals');
+const DIRECTORY = process.platform === 'win32'
+  ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'CatVisuals', 'game')
+  : path.join(os.homedir(), 'CatVisuals');
 
 function normalize(saved = {}) {
   const { directory, memory, behavior, language } = saved;

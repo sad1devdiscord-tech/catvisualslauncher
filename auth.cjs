@@ -110,6 +110,17 @@ class Accounts {
     return this.verify();
   }
 
+  async getClientAccount(token) {
+    if (!token) return null;
+    try {
+      const profile = await this.request(API + '/me', { token });
+      return profile.access_active === true ? safeIdentity(profile.username) : null;
+    } catch (error) {
+      if (error.status === 401) return null;
+      throw error;
+    }
+  }
+
   async verify() {
     this.accessActive = false;
     if (!this.token) return null;
