@@ -140,3 +140,21 @@ for (const [element, method] of Object.entries({
 
 app.onState(render);
 app.getState().then(render);
+
+const hero = $('home');
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+hero.addEventListener('pointermove', event => {
+  if (reducedMotion.matches || event.pointerType === 'touch') return;
+  const rect = hero.getBoundingClientRect();
+  const x = (event.clientX - rect.left) / rect.width;
+  const y = (event.clientY - rect.top) / rect.height;
+  hero.style.setProperty('--light-x', `${x * 100}%`);
+  hero.style.setProperty('--light-y', `${y * 100}%`);
+  hero.style.setProperty('--art-x', `${(0.5 - x) * 15}px`);
+  hero.style.setProperty('--art-y', `${(0.5 - y) * 12}px`);
+});
+hero.addEventListener('pointerleave', () => {
+  for (const variable of ['--light-x', '--light-y', '--art-x', '--art-y']) {
+    hero.style.removeProperty(variable);
+  }
+});

@@ -1,19 +1,21 @@
-const { app, BrowserWindow, dialog, ipcMain, net, safeStorage, shell } = require('electron');
-const { spawn } = require('node:child_process');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, shell } = require('electron');
+const { once } = require('node:events');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Accounts, readOrigin } = require('./auth.cjs');
-const { GAME, FABRIC, defaultGameDirectory, install, atomicWrite } = require('./install.cjs');
-const { MEMORY_MAX, normalize, diskInfo, gameRunning } = require('./preferences.cjs');
+const { GAME, FABRIC, install, startGame, atomicWrite } = require('./install.cjs');
+const { MEMORY_MAX, normalize, diskInfo } = require('./preferences.cjs');
+const { readClientId, signIn: microsoftSignIn } = require('./microsoft.cjs');
 
 let window;
 let accounts;
 let pairing;
 let installing = false;
 let settingsFile;
-let minecraftRoot;
+let microsoftClientId;
+let game;
+let gameIdentity;
 let preferenceWrites = Promise.resolve();
-let gameWatch;
 let friendRequest = 0;
 const state = {
   game: GAME, fabric: FABRIC, preferences: normalize(), memoryMax: MEMORY_MAX,
@@ -40,39 +42,6 @@ function handler(channel, fn) {
   });
 }
 
-function spawnApp(binary, args = []) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { detached: true, stdio: 'ignore', windowsHide: true });
-    child.once('error', reject);
-    child.once('spawn', () => {
-      child.unref();
-      resolve();
-    });
-  });
-}
-
-async function openMinecraft() {
-  if (process.platform === 'win32') {
-    for (const dir of [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter(Boolean)) {
-      const binary = path.join(dir, 'Minecraft Launcher', 'MinecraftLauncher.exe');
-      if (await fs.access(binary).then(() => true, () => false)) return spawnApp(binary);
-    }
-    return spawnApp('explorer.exe', [String.raw`shell:AppsFolder\Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft`]);
-  }
-  if (process.platform === 'darwin') return spawnApp('open', ['-a', 'Minecraft']);
-
-  try {
-    await spawnApp('minecraft-launcher');
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    if (minecraftRoot.includes('/.var/app/com.mojang.Minecraft/')) {
-      await spawnApp('flatpak', ['run', 'com.mojang.Minecraft']);
-      return;
-    }
-    throw new Error('Откройте официальный Minecraft Launcher вручную.');
-  }
-}
-
 async function refreshDisk() {
   const { directory } = state.preferences;
   const disk = await diskInfo(directory);
@@ -91,39 +60,45 @@ function savePreferences(changes) {
   return write;
 }
 
-function watchGame(behavior) {
-  gameWatch?.abort();
-  if (behavior === 'keep') return;
-  const watcher = new AbortController();
-  gameWatch = watcher;
-  const { signal } = watcher;
-  const { setTimeout: delay } = require('node:timers/promises');
-  const deadline = Date.now() + 45 * 60_000;
+function trackGame(child, behavior) {
+  game = child;
   let hidden = false;
-  void (async () => {
-    while (!signal.aborted && window && (hidden || Date.now() < deadline)) {
-      await delay(hidden ? 4000 : 2500, undefined, { signal });
-      const running = await gameRunning().catch(() => null);
-      if (signal.aborted || !window) return;
-      if (hidden && running === false) {
-        void refreshDisk();
-        window.show();
-        return;
-      }
-      if (!hidden && running === true && !installing) {
-        if (behavior === 'close') window.close();
-        else if (behavior === 'minimize') window.minimize();
-        else {
-          window.hide();
-          hidden = true;
-          continue;
-        }
-        return;
-      }
-    }
-  })().catch(error => {
-    if (!signal.aborted) update({ status: error.message });
+  let started = false;
+  child.once('exit', code => {
+    game = null;
+    void refreshDisk();
+    if (window && hidden) window.show();
+    if (started) update({ status: code === 0 ? '' : 'Minecraft завершился с ошибкой. Проверьте logs/latest.log в папке игры.' });
   });
+  child.once('error', () => { game = null; });
+  return once(child, 'spawn').then(() => {
+    child.unref();
+    started = true;
+    if (!window || game !== child) return;
+    if (behavior === 'hide') {
+      hidden = true;
+      window.hide();
+    } else if (behavior === 'minimize') {
+      window.minimize();
+    } else if (behavior === 'close') {
+      setImmediate(() => window?.close());
+    }
+  });
+}
+
+async function verifyDevice(code, url) {
+  const answer = await dialog.showMessageBox(window, {
+    type: 'info',
+    buttons: ['Скопировать и открыть Microsoft', 'Отмена'],
+    defaultId: 0, cancelId: 1,
+    message: `Код входа Microsoft: ${code}`,
+    detail: 'Откройте страницу Microsoft и вставьте код. Используйте аккаунт с Minecraft Java Edition.',
+  });
+  if (answer.response !== 0) return false;
+  clipboard.writeText(code);
+  await shell.openExternal(url);
+  update({ status: 'Подтвердите вход Microsoft в браузере.' });
+  return true;
 }
 
 function registerHandlers() {
@@ -207,6 +182,7 @@ function registerHandlers() {
     try {
       await accounts.signOut();
       friendRequest++;
+      gameIdentity = null;
       update({ login: null, status: '', friends: [], friendState: 'idle' });
     } finally {
       update({ phase: 'idle' });
@@ -215,6 +191,10 @@ function registerHandlers() {
 
   handler('play', async () => {
     if (installing || state.phase !== 'idle') return;
+    if (game) {
+      update({ status: 'Minecraft уже запущен.' });
+      return;
+    }
     if (!state.login) {
       update({ status: accounts?.origin ? 'Войдите через сайт CatVisuals.' : 'Сайт входа ещё не подключён к этой сборке.' });
       return;
@@ -232,24 +212,30 @@ function registerHandlers() {
         update({ status: 'Для запуска нужна активная подписка Cat Visuals.' });
         return;
       }
-      const result = await dialog.showMessageBox(window, {
-        type: 'question', buttons: ['Продолжить', 'Отмена'], defaultId: 0, cancelId: 1,
-        message: 'Закройте Minecraft Launcher перед установкой',
-        detail: 'CatVisuals добавит профиль Fabric и откроет официальный Minecraft Launcher.',
-      });
-      if (result.response !== 0) {
-        update({ status: '' });
+      const files = await install(state.preferences, status => update({ status }), net.fetch)
+        .catch(error => {
+          if (!(error instanceof AggregateError)) throw error;
+          throw new Error('Не удалось загрузить часть игровых файлов. Проверьте соединение и повторите запуск.', { cause: error });
+        });
+      void refreshDisk();
+      if (!microsoftClientId) {
+        update({ status: 'Сборка установлена. Для запуска настройте Microsoft Application (client) ID.' });
         return;
       }
-      await install(minecraftRoot, state.preferences, status => update({ status }), net.fetch);
-      void refreshDisk();
-      update({ status: `Профиль готов. Выберите CatVisuals ${GAME} в Minecraft Launcher.` });
-      try {
-        watchGame(state.preferences.behavior);
-        await openMinecraft();
-      } catch {
-        update({ status: `Профиль готов. Откройте Minecraft Launcher и выберите CatVisuals ${GAME}.` });
+      if (!gameIdentity || gameIdentity.expiresAt <= Date.now()) {
+        update({ status: 'Подготовка входа Microsoft…' });
+        const identity = await microsoftSignIn(microsoftClientId, {
+          fetchUrl: net.fetch, verifyDevice, signal: AbortSignal.timeout(18 * 60_000),
+        });
+        if (!identity) {
+          update({ status: 'Вход Microsoft отменён.' });
+          return;
+        }
+        gameIdentity = identity;
       }
+      update({ status: 'Запуск Minecraft…' });
+      const child = await startGame(files, state.preferences, gameIdentity);
+      await trackGame(child, state.preferences.behavior);
     } finally {
       installing = false;
       update({ phase: 'idle' });
@@ -278,7 +264,6 @@ function createWindow() {
   });
   window.on('closed', () => {
     pairing?.abort();
-    gameWatch?.abort();
     window = null;
   });
   window.loadFile(path.join(__dirname, 'ui', 'index.html'));
@@ -297,7 +282,6 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform === 'win32') app.setAppUserModelId('ru.catvisuals.launcher');
     const userData = app.getPath('userData');
     settingsFile = path.join(userData, 'settings.json');
-    minecraftRoot = await defaultGameDirectory();
     try {
       const saved = JSON.parse(await fs.readFile(settingsFile, 'utf8'));
       // The old directory setting identified the official Minecraft Launcher, not the instance.
@@ -310,6 +294,7 @@ if (!app.requestSingleInstanceLock()) {
       const config = app.isPackaged ? path.join(path.dirname(process.execPath), 'launcher-config.json')
         : path.join(__dirname, 'launcher-config.json');
       const origin = await readOrigin(config);
+      microsoftClientId = await readClientId(config);
       accounts = new Accounts({
         origin, userData, safeStorage, fetchUrl: net.fetch,
         openBrowser: url => shell.openExternal(url),

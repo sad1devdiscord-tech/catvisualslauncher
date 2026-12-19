@@ -1,11 +1,6 @@
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
-const { PROCESS_MARKER } = require('./install.cjs');
-const run = promisify(execFile);
-
 const BEHAVIORS = ['hide', 'close', 'keep', 'minimize'];
 const LANGUAGES = ['ru', 'uk', 'en', 'de', 'es', 'fr', 'pl', 'pt-BR', 'tr', 'zh-CN'];
 const MIB = 1024 ** 2;
@@ -54,15 +49,4 @@ async function diskInfo(directory) {
   return { bytes, free: null };
 }
 
-async function gameRunning() {
-  const options = { timeout: 5000, windowsHide: true, maxBuffer: 8 * MIB };
-  if (process.platform === 'win32') {
-    const script = `Get-CimInstance Win32_Process -Filter "Name='javaw.exe' OR Name='java.exe'" | Where-Object { $_.CommandLine -match '(?:^|\\s)${PROCESS_MARKER}(?:\\s|$)' } | Select-Object -First 1 -ExpandProperty ProcessId`;
-    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], options);
-    return /^\s*\d+\s*$/.test(stdout);
-  }
-  const { stdout } = await run('ps', ['-axww', '-o', 'command='], options);
-  return stdout.split('\n').some(line => /(?:^|\/)java\s/.test(line) && line.split(/\s+/).includes(PROCESS_MARKER));
-}
-
-module.exports = { MEMORY_MAX, normalize, diskInfo, gameRunning };
+module.exports = { MEMORY_MAX, normalize, diskInfo };

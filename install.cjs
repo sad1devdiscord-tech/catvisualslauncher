@@ -1,13 +1,14 @@
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
+const { Version, launch } = require('@xmcl/core');
+const {
+  getVersionList, installVersion, installDependencies, DEFAULT_RUNTIME_ALL_URL, resolveJava,
+} = require('@xmcl/installer');
 
 const GAME = '1.21.4';
 const FABRIC = '0.19.2';
 const VERSION = `fabric-loader-${FABRIC}-${GAME}`;
-const PROFILE = `catvisuals-${GAME}`;
-const PROCESS_MARKER = '-Dcatvisuals.launcher.profile=managed';
 const MODS = [
   {
     name: 'catvisuals-1.0.0.jar',
@@ -28,17 +29,6 @@ async function exists(file) {
     if (error.code === 'ENOENT') return false;
     throw error;
   });
-}
-
-async function defaultGameDirectory() {
-  const home = os.homedir();
-  if (process.platform === 'win32') {
-    return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), '.minecraft');
-  }
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'minecraft');
-  const normal = path.join(home, '.minecraft');
-  const flatpak = path.join(home, '.var/app/com.mojang.Minecraft/.minecraft');
-  return !await exists(normal) && await exists(flatpak) ? flatpak : normal;
 }
 
 async function atomicWrite(file, bytes) {
@@ -79,24 +69,66 @@ async function installMod(mod, directory, fetchFile) {
   await atomicWrite(file, data);
 }
 
-async function install(root, { directory, memory }, progress, fetchFile = fetch) {
-  const candidates = ['launcher_profiles.json', 'launcher_profiles_microsoft_store.json'];
-  const files = [];
-  for (const name of candidates) {
-    const file = path.join(root, name);
-    if (!await exists(file)) continue;
-    const original = await fs.readFile(file, 'utf8');
-    const config = JSON.parse(original.replace(/^\uFEFF/, ''));
-    if (!config || typeof config !== 'object' || Array.isArray(config)
-        || (config.profiles !== undefined && (!config.profiles
-          || typeof config.profiles !== 'object' || Array.isArray(config.profiles)))) {
-      throw new Error(`Неверный формат ${name}.`);
+function runtimeFile(directory, file) {
+  const resolved = path.resolve(directory, file);
+  if (resolved === directory || !resolved.startsWith(directory + path.sep)) {
+    throw new Error('Некорректный путь в каталоге Java.');
+  }
+  return resolved;
+}
+
+async function installJava(directory, target, fetchFile) {
+  const platform = {
+    win32: 'windows-x64', linux: 'linux',
+    darwin: process.arch === 'arm64' ? 'mac-os-arm64' : 'mac-os',
+  }[process.platform];
+  const index = JSON.parse(await download(DEFAULT_RUNTIME_ALL_URL, 2_000_000, fetchFile));
+  const entry = index[platform]?.[target]?.[0];
+  if (!entry) throw new Error('Java 21 недоступна для этой платформы.');
+  const metadata = await download(entry.manifest.url, 3_000_000, fetchFile);
+  if (createHash('sha1').update(metadata).digest('hex') !== entry.manifest.sha1) {
+    throw new Error('Не удалось проверить каталог Java.');
+  }
+  const { files } = JSON.parse(metadata);
+  const queue = Object.entries(files);
+  for (const [file, item] of queue) {
+    if (item.type === 'directory') await fs.mkdir(runtimeFile(directory, file), { recursive: true });
+  }
+  const downloads = queue.filter(([, item]) => item.type === 'file');
+  for (let index = 0; index < downloads.length; index += 6) {
+    const results = await Promise.allSettled(downloads.slice(index, index + 6).map(async ([file, item]) => {
+      const destination = runtimeFile(directory, file);
+      const raw = item.downloads.raw;
+      const matches = bytes => bytes.length === raw.size && createHash('sha1').update(bytes).digest('hex') === raw.sha1;
+      if (!await exists(destination) || !matches(await fs.readFile(destination))) {
+        const data = await download(raw.url, raw.size, fetchFile);
+        if (!matches(data)) throw new Error(`Не удалось проверить файл Java: ${file}.`);
+        await atomicWrite(destination, data);
+      }
+      if (item.executable && process.platform !== 'win32') await fs.chmod(destination, 0o755);
+    }));
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+  for (const [file, item] of queue) {
+    if (item.type !== 'link') continue;
+    const destination = runtimeFile(directory, file);
+    runtimeFile(directory, path.resolve(path.dirname(destination), item.target));
+    if (!await exists(destination)) {
+      await fs.symlink(item.target, destination).catch(error => {
+        if (error.code !== 'EEXIST') throw error;
+      });
     }
-    files.push({ file, original, config });
   }
-  if (files.length === 0) {
-    throw new Error('Откройте официальный Minecraft Launcher хотя бы один раз. Затем закройте его и повторите установку.');
-  }
+  await atomicWrite(path.join(directory, '.installed'), String(entry.version.name));
+}
+
+async function install({ directory }, progress, fetchFile = fetch, dispatcher) {
+  progress(`Загрузка Minecraft ${GAME}…`);
+  const manifest = await getVersionList({ fetch: fetchFile });
+  const release = manifest.versions.find(entry => entry.id === GAME);
+  if (!release) throw new Error(`Версия Minecraft ${GAME} не найдена.`);
+  const vanilla = await installVersion(release, directory, { dispatcher });
 
   progress('Подготовка Fabric Loader…');
   const metadata = await download(`https://meta.fabricmc.net/v2/versions/loader/${GAME}/${FABRIC}/profile/json`, 200_000, fetchFile);
@@ -104,35 +136,54 @@ async function install(root, { directory, memory }, progress, fetchFile = fetch)
   if (version.id !== VERSION || version.inheritsFrom !== GAME) {
     throw new Error('Fabric вернул данные для другой версии Minecraft.');
   }
-  await atomicWrite(path.join(root, 'versions', VERSION, `${VERSION}.json`), metadata);
+  await atomicWrite(path.join(directory, 'versions', VERSION, `${VERSION}.json`), metadata);
 
-  const instance = directory;
+  progress('Загрузка библиотек Fabric и ресурсов игры…');
+  const resolved = await Version.parse(directory, VERSION);
+  await installDependencies(resolved, { dispatcher });
+
   for (const mod of MODS) {
     progress(`Проверка ${mod.name}…`);
-    await installMod(mod, path.join(instance, 'mods'), fetchFile);
+    await installMod(mod, path.join(directory, 'mods'), fetchFile);
   }
 
-  progress('Запись профиля Minecraft…');
-  for (const { file, original, config } of files) {
-    if (await fs.readFile(file, 'utf8') !== original) {
-      throw new Error('Minecraft Launcher обновил профили. Закройте его и повторите установку.');
+  const target = vanilla.javaVersion?.component || 'java-runtime-delta';
+  const runtime = path.join(directory, 'runtime', target);
+  const alternatives = process.platform === 'darwin'
+    ? [path.join(runtime, 'jre.bundle/Contents/Home/bin/java'), path.join(runtime, 'bin/java')]
+    : [path.join(runtime, 'bin', process.platform === 'win32' ? 'java.exe' : 'java')];
+  async function resolveInstalledJava() {
+    for (const candidate of alternatives) {
+      if (await exists(candidate) && (await resolveJava(candidate))?.majorVersion === 21) return candidate;
     }
-    const now = new Date().toISOString();
-    const profiles = config.profiles ??= {};
-    const profile = profiles[PROFILE] ??= {
-      name: `CatVisuals ${GAME}`, type: 'custom', icon: 'Grass', created: now, lastUsed: now,
-    };
-    const previous = profile.javaArgs || '-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC';
-    const args = previous.replace(/(?:^|\s)(?:-Xmx\d+[kKmMgG]?|-Dcatvisuals\.launcher\.profile=\S+)/g, ' ').trim();
-    Object.assign(profile, {
-      lastVersionId: VERSION, gameDir: instance,
-      javaArgs: `${args} -Xmx${memory}M ${PROCESS_MARKER}`.trim(),
-    });
-    const updated = JSON.stringify(config, null, 2) + '\n';
-    if (updated !== original) await atomicWrite(file, updated);
   }
-
-  return instance;
+  const installedJava = await exists(path.join(runtime, '.installed')) && await resolveInstalledJava();
+  if (installedJava) return { version: resolved, java: installedJava };
+  progress('Подготовка Java 21…');
+  await installJava(runtime, target, fetchFile);
+  const java = await resolveInstalledJava();
+  if (java) return { version: resolved, java };
+  throw new Error('Не удалось подготовить Java 21.');
 }
 
-module.exports = { GAME, FABRIC, defaultGameDirectory, install, atomicWrite, PROCESS_MARKER };
+function startGame({ version, java }, { directory, memory }, identity) {
+  const vars = { auth_xuid: identity.xuid || '', clientid: identity.clientId };
+  const replace = arg => arg.replace(/\$\{(auth_xuid|clientid)\}/g, (_, key) => vars[key]);
+  const game = version.arguments.game.map(arg => typeof arg === 'string' ? replace(arg)
+    : { ...arg, value: Array.isArray(arg.value) ? arg.value.map(replace) : replace(arg.value) });
+  const javaPath = process.platform === 'win32' ? path.join(path.dirname(java), 'javaw.exe') : java;
+  return launch({
+    gamePath: directory,
+    javaPath,
+    version: { ...version, arguments: { ...version.arguments, game } },
+    launcherName: 'CatVisuals',
+    launcherBrand: 'CatVisuals',
+    gameProfile: identity.profile,
+    accessToken: identity.accessToken,
+    userType: 'msa',
+    maxMemory: memory,
+    extraExecOption: { detached: true, stdio: 'ignore', windowsHide: true },
+  });
+}
+
+module.exports = { GAME, FABRIC, install, startGame, atomicWrite };

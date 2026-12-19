@@ -1,6 +1,6 @@
 {
   "name": "catvisuals-launcher",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "CatVisuals Launcher for Minecraft Java Edition",
   "main": "main.cjs",
   "scripts": {
@@ -10,5 +10,10 @@
   "devDependencies": {
     "@electron/packager": "20.3.1",
     "electron": "45.8.2"
+  },
+  "dependencies": {
+    "@xmcl/core": "2.15.1",
+    "@xmcl/installer": "6.1.2",
+    "@xmcl/user": "4.4.2"
   }
 }
